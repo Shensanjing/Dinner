@@ -38,11 +38,17 @@
   Object.keys(DEF().settings).forEach(k => { if (S.settings[k] === undefined) S.settings[k] = DEF().settings[k]; });
   /* 构建号：读 version.txt，让"手机上到底是哪一版"一眼能看出来 */
   let BUILD = '';
+  /* 版本号只改这一处；构建号由 version.txt 带进来 */
+  const APP_VER = 'v1.2';
   try {
     if (typeof fetch === 'function') {
-      fetch('version.txt?t=' + Date.now()).then(r => r.text()).then(t => {
-        BUILD = (t || '').trim();
-        if (S.tab === 'set') viewSet();
+      fetch('version.txt?t=' + Date.now()).then(r => (r && r.ok ? r.text() : '')).then(t => {
+        const v = (t || '').trim();
+        /* 只认 6 位以上的纯数字构建号，免得把 404 页面当成版本号 */
+        if (/^\d{6,}$/.test(v)) {
+          BUILD = v;
+          if (S.tab === 'set') viewSet();
+        }
       }).catch(() => {});
     }
   } catch (e) {}
@@ -659,7 +665,7 @@
       </div>
       <div class="sec-title">关于</div>
       <div class="card muted" style="font-size:12.5px;line-height:1.7">
-        v0.8 · 构建 ${esc(BUILD || '…')} · 菜谱 53 道 + 36 道新菜推荐，不想吃的可以移进备选库；采购单按保质期自动分单，价格为七鲜标价（¥39 免运费，未满 +¥3），可回填实付校准。<br>
+        ${APP_VER} · 构建 ${esc(BUILD || '…')} · 菜谱 53 道 + 36 道新菜推荐，不想吃的可以移进备选库；采购单按保质期自动分单，价格为七鲜标价（¥39 免运费，未满 +¥3），可回填实付校准。<br>
         数字都是查表算的：卡路里按食材克数 × 每 100g 热量（含主食）；成本按整包价折算。
       </div>`;
     document.querySelectorAll('[data-act=pname]').forEach(el => el.onchange = e => { S.profiles[+el.dataset.arg].name = e.target.value; save(); });
@@ -1027,14 +1033,20 @@
     const ed = S.buyEdits[b.deliver] = S.buyEdits[b.deliver] || {};
     const rows = b.items.map((x, i) => {
       const e = ed[x.key] || {};
-      const packs = e.packs != null ? e.packs : x.packs;
-      const price = e.price != null ? e.price : Math.round(x.unit * packs * 100) / 100;
+      const packs0 = e.packs != null ? e.packs : x.packs;
+      const specG = x.specG || 0;
+      const defG = specG ? Math.round(packs0 * specG) : Math.max(1, Math.round(x.gross || x.need || 100));
+      const grams0 = e.grams != null ? e.grams : (e.packs != null && specG ? Math.round(e.packs * specG) : defG);
+      const price = e.price != null ? e.price : Math.round(x.unit * packs0 * 100) / 100;
+      const per = specG
+        ? `1 份约 ${specG}g · 预估 ${packs0} 份（${Math.round(packs0 * specG)}g）`
+        : `没有固定规格，直接按克数填`;
       return `<div style="padding:10px 0;border-bottom:1px dashed var(--line)">
         <div class="nm" style="font-size:15px">${esc(x.sku)}</div>
-        <div class="muted" style="margin:2px 0 6px">预估 ×${x.packs} = ${C.yuan(x.unit * x.packs)}${ed[x.key] ? ' · 已改' : ''}</div>
+        <div class="muted" style="margin:2px 0 6px">${per} = ${C.yuan(x.unit * packs0)}${ed[x.key] ? ' · 已改' : ''}</div>
         <div class="row" style="gap:8px">
-          <label class="muted" style="flex:0 0 34px">数量</label>
-          <input type="number" class="bq" data-key="${x.key}" value="${packs}" min="0" step="1" style="flex:0 0 62px">
+          <label class="muted" style="flex:0 0 34px">克数</label>
+          <input type="number" class="bq" data-key="${x.key}" value="${grams0}" min="0" step="10" style="flex:0 0 92px">
           <label class="muted" style="flex:0 0 34px;text-align:right">实付</label>
           <input type="number" class="bp" data-key="${x.key}" value="${price}" min="0" step="0.01" style="flex:1">
         </div>
@@ -1043,7 +1055,7 @@
     showSheet(`
       <h2>按实际买到的填一遍</h2>
       <div class="sheet-sub">${b.name} · ${b.note} · 预估 ${C.yuan(b.pay)}</div>
-      <div class="hint" style="margin-bottom:6px">数量填 0 表示这条没买（会从这单划掉）。填完才记进库存，库存里就是真实克数，以后估价也按你填的真实价格折算。</div>
+      <div class="hint" style="margin-bottom:6px">克数按你实际称到／包装上写的净含量填，填 0 表示这条没买（会从这单划掉）。这样库存里就是真实克数，单价也按你填的实付重新折算。</div>
       <div class="card" style="margin:10px 0;padding:0 14px">${rows || '<div class="muted">这单没有要买的</div>'}</div>
       <div class="row" style="margin-top:10px"><button class="btn primary block" data-act="dobuy" data-arg="${bi}">确认入库</button></div>`);
   }
@@ -1309,18 +1321,24 @@
       const added = [], rows = [];
       let actual = 0, est = 0;
       b.items.forEach(x => {
-        const packs = qty[x.key] != null ? qty[x.key] : (ed[x.key] && ed[x.key].packs != null ? ed[x.key].packs : x.packs);
-        const price = pri[x.key] != null ? pri[x.key] : (ed[x.key] && ed[x.key].price != null ? ed[x.key].price : x.unit * packs);
+        const specG = x.specG || 0;
+        let grams = qty[x.key];
+        if (grams == null && ed[x.key]) {
+          grams = ed[x.key].grams != null ? ed[x.key].grams
+            : (ed[x.key].packs != null ? ed[x.key].packs * specG : null);
+        }
+        if (grams == null) grams = specG ? x.packs * specG : Math.max(1, Math.round(x.gross || x.need || 100));
+        const price = pri[x.key] != null ? pri[x.key] : (ed[x.key] && ed[x.key].price != null ? ed[x.key].price : x.unit * x.packs);
         est += x.unit * x.packs;
-        if (!(packs > 0)) {                            // 没买：从这单划掉
+        if (!(grams > 0)) {                            // 没买：从这单划掉
           S.dropped = S.dropped || {};
           (S.dropped[b.deliver] = S.dropped[b.deliver] || {})[x.key] = true;
           return;
         }
-        const g = Math.round(packs * x.specG);
+        const g = Math.round(grams);
         C.addInv(S, x.key, g);
         added.push({ key: x.key, g });
-        rows.push({ key: x.key, packs, price: Math.round(price * 100) / 100 });
+        rows.push({ key: x.key, grams: g, packs: specG ? Math.round((g / specG) * 100) / 100 : 0, price: Math.round(price * 100) / 100 });
         actual += price;
       });
       S.ordered = S.ordered || {};
@@ -1613,6 +1631,7 @@
       }
       else if (ui.startsWith('meal:')) sheetMeal(ui.slice(5));
       else if (ui.startsWith('flow:')) sheetFlow(ui.slice(5));
+      else if (ui.startsWith('buy:')) sheetBuy(ui.slice(4));
       else if (ui.startsWith('pick:')) sheetPicker(ui.slice(5));
     }
   } catch (e) {}
