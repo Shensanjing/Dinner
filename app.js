@@ -30,7 +30,7 @@
       meatPerWeek: 3, staple: 'brown', eatersDefault: 1, autoExec: 'auto'
     },
     skuOverride: {}, checked: {}, batch: 0, seen: false, priceFactor: 1, paid: {}, ordered: {},
-    eatersByDate: {}, dropped: {}, buyEdits: {}
+    eatersByDate: {}, dropped: {}, buyEdits: {}, buyDate: {}, addOn: {}
   });
   let S;
   try { S = JSON.parse(localStorage.getItem(LS)) || DEF(); } catch (e) { S = DEF(); }
@@ -437,7 +437,7 @@
           : '金额按七鲜标价估算'} · <span class="link" data-act="paid" data-arg="${bi}">回填实付</span></div>
         <div class="covers">这一单吃 ${b.covers.length} 顿：${b.covers.map(c =>
           `<span class="${c.week === 'adj' ? 'adj' : ''}">${C.WEEK_CN[C.dow(c.date)]} ${C.md(c.date)}</span>`).join(' · ')}</div>
-        ${b.earlyCount ? `<div class="muted" style="margin-top:4px">其中 ${b.earlyCount} 样是从后面几单<b>提前买</b>的（放得住），这样才凑得满 ¥39。</div>` : ''}
+        ${b.earlyCount ? `<div class="muted" style="margin-top:4px">其中 ${b.earlyCount} 样是你手动从后面几单<b>提前买</b>的：${b.items.filter(x => x.early).map(x => esc(x.name)).join('、')}（<span class="link" data-act="unearly" data-arg="${bi}">撤销</span>）</div>` : ''}
       </div>` : `
       <div class="card sum-card">
         <div style="font-size:15px;font-weight:600;margin-bottom:4px">这一单不用下单</div>
@@ -445,6 +445,29 @@
         <div class="covers">本来要吃 ${b.covers.length} 顿：${b.covers.map(c =>
           `<span class="${c.week === 'adj' ? 'adj' : ''}">${C.WEEK_CN[C.dow(c.date)]} ${C.md(c.date)}</span>`).join(' · ')}</div>
       </div>`;
+    /* 下单日：自动算的那个，允许手动挪到「今天～第一天要用菜」之间 */
+    const firstUse = (b.days && b.days[0]) || b.deliver;
+    const dateCard = (!past && b.items.length) ? `
+      <div class="card" style="padding:10px 14px;margin-top:8px">
+        <div class="row"><span>下单日</span><span class="sp"></span>
+          <b>${C.md(b.deliver)}</b>${b.manual ? ' <span class="badge">你改的</span>' : ''}</div>
+        <div class="muted" style="margin-top:4px">${b.manual
+          ? `自动算的是 ${C.md(b.order)}；这单最晚能拖到 ${C.md(firstUse)}（那天就要用菜了）。`
+          : `按保质期自动算的：这单最早 ${C.md(firstUse)} 要用菜，所以安排 ${C.md(b.deliver)} 送到。`}</div>
+        <div class="row" style="margin-top:8px">
+          <button class="link" data-act="buydate" data-arg="${bi}">改下单日</button>
+          ${b.manual ? `<button class="link" data-act="buyreset" data-arg="${bi}" style="margin-left:14px">恢复自动（${C.md(b.order)}）</button>` : ''}
+        </div>
+      </div>` : '';
+    const earlyCard = (!past && b.items.length && b.gap > 0 && (b.earlyCand || []).length) ? `
+      <div class="sec-title">还差 ${C.yuan(b.gap)}：也可以从后面几单里提前买</div>
+      <div class="card" style="padding:8px 14px">
+        ${b.earlyCand.map(x => `<div class="row" style="padding:5px 0"><span>${esc(x.name)}</span>
+          <span class="muted" style="margin-left:6px">${esc(x.from)}</span><span class="sp"></span>
+          <b>¥${x.price}</b><button class="link" data-act="early" data-arg="${bi}:${x.key}" style="margin-left:12px">提前买</button></div>`).join('')}
+        <div class="muted" style="margin-top:6px;border-top:1px dashed var(--line);padding-top:6px">
+          默认<b>不会</b>替你提前买。不加也行，就是多花 ¥3 运费。</div>
+      </div>` : '';
     $('#view').innerHTML = `
       ${sh.batches.every(x => !x.items.length) ? `<div class="hint" style="margin-bottom:10px">这一周的食材家里都有，<b>不用下单</b>。想少花点钱的话，可以把「一周做几顿荤菜」调高一点，多吃点冰箱里的。</div>` : ''}
       <div class="hint" style="margin-bottom:10px">接下来要买 ${sh.batches.length} 次：${sh.batches.map((x, i) =>
@@ -452,6 +475,8 @@
       <div class="batch-tabs">${sh.batches.map((x, i) =>
         `<button class="chip ${i === bi ? 'on' : ''}" data-act="batch" data-arg="${i}">${x.name}</button>`).join('')}</div>
       ${sumCard}
+      ${dateCard}
+      ${earlyCard}
       ${f.length ? `<div class="sec-title">凑单建议（耐放的，凑满 ¥39）</div><div class="card" style="padding:8px 14px">
         ${f.map(x => `<div class="row" style="padding:5px 0"><span>${esc(x.name)}</span>${x === fix ? ' <span class="badge">加它就够</span>' : ''}<span class="sp"></span>
           <span class="muted">${esc(x.spec)}</span><b style="margin-left:8px">¥${x.price}</b></div>`).join('')}
@@ -477,7 +502,7 @@
       ${b.restock && b.restock.length ? `<div class="sec-title">该补的调料</div>
       <div class="card" style="padding:10px 14px">
         <div class="row"><span>${b.restock.map(r => esc(r.name)).join('、')}</span></div>
-        <div class="muted" style="margin-top:6px">你在「库存」里标了待补。七鲜没有固定规格价，没算进金额；买完点回「充足」就行。</div>
+        <div class="muted" style="margin-top:6px">这几样在七鲜没有固定规格，所以只提醒、没算进金额。像生抽、豆瓣酱这类有规格的调料，你在「库存」里标了待补就会直接进上面的清单并计价。</div>
       </div>` : ''}
       ${past ? `<div class="hint" style="margin:14px 0">这一单已经过去了。要看接下来买什么，点上面那一排日期，或者翻到下一周。</div>` : `
       <div class="row" style="margin:14px 0"><button class="btn primary block" data-act="openbuy" data-arg="${bi}">${b.ordered ? '这单已记进库存（点一下撤销）' : '按实际买到的填价格 → 记进库存'}</button></div>
@@ -1348,6 +1373,12 @@
       });
       S.ordered = S.ordered || {};
       S.ordered[b.deliver] = { at: today(), total: Math.round(actual * 100) / 100, added, rows };
+      /* 买回来的调料：把「待补充」标回充足 */
+      S.pantry = S.pantry || {};
+      added.forEach(x => {
+        const it = C.ING[x.key];
+        if (it && it.cat === '调料') delete S.pantry[x.key];
+      });
       /* 用真实总价校准以后的估价 */
       if (actual > 0 && est > 0) {
         const f = Math.max(0.5, Math.min(1.3, actual / est));
@@ -1357,6 +1388,57 @@
       save(); hideSheet(); viewShop();
       toast(added.length ? `已入库 ${added.length} 样，实付 ${C.yuan(actual)}` : '这单什么都没买');
     },
+    /* 手动把后面某单的一行提前买进这一单 */
+    early: a => {
+      const [bi, key] = a.split(':');
+      const sh = C.shopping(S.weekStart, S), b = sh.batches[+bi];
+      if (!b || !key) return;
+      S.addOn = S.addOn || {};
+      const list = (S.addOn[b.order] = S.addOn[b.order] || []);
+      if (list.indexOf(key) < 0) list.push(key);
+      save(); viewShop(); toast('已提前加进这一单');
+    },
+    unearly: bi => {
+      const sh = C.shopping(S.weekStart, S), b = sh.batches[+bi];
+      if (!b) return;
+      if (S.addOn) delete S.addOn[b.order];
+      save(); viewShop(); toast('已撤回，这些还在后面那单里');
+    },
+    /* 改下单日：给"今天～第一天要用菜"之间的日子选一个 */
+    buydate: bi => {
+      const sh = C.shopping(S.weekStart, S), b = sh.batches[+bi];
+      if (!b) return;
+      const first = (b.days && b.days[0]) || b.deliver;
+      const days = [];
+      for (let d = C.todayStr(); d <= first; d = C.addD(d, 1)) days.push(d);
+      showSheet(`<div class="sheet-title">改下单日</div>
+        <div class="muted" style="margin:-4px 0 10px">这单最晚 ${C.md(first)} 要送到（那天要用菜）。想更早买、把菜放冰箱也行。</div>
+        <div class="chips wrap" style="margin:0">
+          ${days.map(d => `<button class="chip ${d === b.deliver ? 'on' : ''}" data-act="setbuydate" data-arg="${bi}:${d}">${C.WEEK_CN[C.dow(d)]} ${C.md(d)}</button>`).join('')}
+        </div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn block" data-act="hide">取消</button>
+        </div>`);
+    },
+    setbuydate: a => {
+      const [bi, d] = a.split(':');
+      const sh = C.shopping(S.weekStart, S), b = sh.batches[+bi];
+      if (!b || !d) return;
+      S.buyDate = S.buyDate || {};
+      if (d === b.order) delete S.buyDate[b.order]; else S.buyDate[b.order] = d;
+      /* 改了日期，原来"已入库"的标记就对不上了，先清掉免得错乱 */
+      if (b.ordered && S.ordered) delete S.ordered[b.deliver];
+      hideSheet();
+      save(); viewShop();
+      toast('下单日改成 ' + C.md(d));
+    },
+    buyreset: bi => {
+      const sh = C.shopping(S.weekStart, S), b = sh.batches[+bi];
+      if (!b) return;
+      if (S.buyDate) delete S.buyDate[b.order];
+      save(); viewShop(); toast('已恢复自动排的下单日');
+    },
+    hide: () => hideSheet(),
     drop: a => {
       const [bi, key] = a.split(':');
       const sh = C.shopping(S.weekStart, S), b = sh.batches[+bi];
@@ -1394,9 +1476,16 @@
         C.addInv(S, x.key, g);
         added.push({ key: x.key, g });
       });
+      /* 买回来的调料：库存页那些"待补充"标记可以撤掉了 */
+      S.pantry = S.pantry || {};
+      const wasLow = [];
+      b.items.forEach(x => {
+        const it = C.ING[x.key];
+        if (it && it.cat === '调料' && S.pantry[x.key] === 'low') { delete S.pantry[x.key]; wasLow.push(it.name); }
+      });
       S.ordered[b.deliver] = { at: today(), total: b.pay, added };
       save(); viewShop();
-      toast(`已记进库存：${added.length} 样`);
+      toast(`已记进库存：${added.length} 样${wasLow.length ? '（' + wasLow.join('、') + ' 已标回充足）' : ''}`);
     },
     done: d => {
       const m = mealForDate(d);
@@ -1600,6 +1689,7 @@
         [d1, d2].forEach(d => { const m = mealForDate(d); if (m) setEaters(d, ids); });
         S.tab = 'week'; save(); render();
       }
+      else if (ui.startsWith('buydate:')) ACT.buydate(+ui.slice(8));
       else if (ui.startsWith('buy')) {
         const i = (C.shopping(S.weekStart, S).batches || []).findIndex(x => x.items.length);
         if (i >= 0) { shopBatch = i; sheetBuy(i); }

@@ -689,6 +689,20 @@
     }));
     const eaters = (state.profiles || []).length || 1;
 
+    /* 手动改下单日：允许从「今天」挪到「这单第一天真要用菜」之间。
+       再晚就赶不上做饭了，所以上界卡在第一天要用菜；更早没意义（放更久）。 */
+    const buyDate = (state && state.buyDate) || {};
+    out.forEach(b => {
+      const want = buyDate[b.order];
+      if (!want || want < today || want === b.order) return;
+      if (b.days.length && want > b.days[0]) return;   // 晚于第一天要用菜就赶不上了
+      b.deliver = want;
+      b.manual = true;
+      b.name = (want === today ? '今天 ' : WEEK_CN[dow(want)] + ' ') + md(want);
+      const last = b.days[b.days.length - 1];
+      b.note = b.days.length > 1 ? `送 ${md(want)}–${md(last)}` : `送 ${md(want)}`;
+    });
+
     /* 每一单服务的，就是它覆盖的那几天（由保质期算出来的，不再是固定星期几） */
     out.forEach((b, i) => {
       for (const dt0 of b.days) {
@@ -764,14 +778,9 @@
         if (prevOrdered) leftover[key] = 0;
         if (it.pantry) {
           const low = (state.pantry || {})[key] === 'low';
-          /* 调料永远不进购物车：标了待补就提醒一下，否则算常备 */
-          if (it.cat === '调料') {
-            if (low) b.restock.push({ key, name: it.name });
-            else b.have.push({ key, name: it.name, g: Math.round(need), note: '常备' });
-            return;
-          }
           if (!low) { b.have.push({ key, name: it.name, g: Math.round(need), note: '常备' }); return; }
-          if (!it.sku) { b.restock.push({ key, name: it.name }); return; }   // 没有七鲜价的，只提醒
+          /* 标了「待补充」：有七鲜价的就当真商品买进来（也计入凑单金额），没有价的只提醒 */
+          if (!it.sku) { b.restock.push({ key, name: it.name }); return; }
         }
         const sku = skuOf(key, state);
         if (!sku || !sku.specG) { b.have.push({ key, name: it.name, g: Math.round(need), note: '自备' }); return; }
@@ -828,7 +837,7 @@
       b.items = [...bySku.values()];
       b.total = b.items.reduce((a, x) => a + x.unit * x.packs, 0);
       /* 下单日往后挪：前面几天靠库存就够的话，没必要提前一天把菜买回来放着 */
-      if (b.items.length && b.needByDay) {
+      if (b.items.length && b.needByDay && !b.manual) {
         const bought = {};
         b.items.forEach(x => { bought[x.key] = (bought[x.key] || 0) + x.need; });
         let best = b.deliver;
@@ -897,29 +906,45 @@
       b.gap = b.total > 0 ? Math.round((39 - b.total) * 100) / 100 : 0;
       b.pay = Math.round((b.total + b.ship) * 100) / 100;
     };
-    for (let i = 0; i < out.length - 1; i++) {
+    /* 手动"提前买"：只有你在采购页点了，才会把后面单里的东西挪到这一单（不再自动搬） */
+    const addOn = (state && state.addOn) || {};
+    for (let i = 0; i < out.length; i++) {
       const b = out[i];
-      if (!b.items.length || b.total >= 39 || b.ordered) continue;
-      for (let j = i + 1; j < out.length && b.total < 39; j++) {
-        const nb = out[j];
-        if (!nb.items.length) continue;
-        const gap = Math.max(1, dspan(b.deliver, nb.deliver));
-        const move = nb.items.filter(x => canEarly(x, gap));
-        if (!move.length) continue;
-        const moved = [];
-        move.forEach(x => {
-          if (b.total >= 39) return;
-          b.items.push(Object.assign({}, x, { early: nb.name, earlyDate: nb.deliver }));
-          b.total += x.unit * x.packs;
-          moved.push(x);
-        });
-        if (!moved.length) continue;
-        nb.items = nb.items.filter(x => moved.indexOf(x) < 0);
-        retotal(nb);
+      const keys = addOn[b.order] || [];
+      if (!keys.length) continue;
+      const moved = [];
+      keys.forEach(k => {
+        for (let j = i + 1; j < out.length; j++) {
+          const hit = out[j].items.find(x => x.key === k);
+          if (!hit) continue;
+          out[j].items = out[j].items.filter(x => x !== hit);
+          retotal(out[j]);
+          moved.push(Object.assign({}, hit, { early: out[j].name, earlyDate: out[j].deliver }));
+          break;
+        }
+      });
+      if (moved.length) {
+        b.items = b.items.concat(moved);
+        retotal(b);
+        b.earlyCount = moved.length;
       }
-      retotal(b);
-      b.earlyCount = b.items.filter(x => x.early).length;
     }
+    /* 差一点到 ¥39 时，把"可以提前买"的候选列出来，让用户自己点 */
+    out.forEach((b, i) => {
+      b.earlyCand = [];
+      if (!b.items.length || b.total >= 39 || b.ordered) return;
+      for (let j = i + 1; j < out.length && b.earlyCand.length < 3; j++) {
+        const gap = Math.max(1, dspan(b.deliver, out[j].deliver));
+        out[j].items.forEach(x => {
+          if (b.earlyCand.length >= 3) return;
+          if (!canEarly(x, gap)) return;
+          b.earlyCand.push({
+            key: x.key, name: x.name, spec: x.sku, from: out[j].name,
+            price: Math.round(x.unit * x.packs * 100) / 100
+          });
+        });
+      }
+    });
     /* 用户在采购页手动"划掉"的行：按这一单的送达日记，跨批次重算也不丢 */
     out.forEach(b => {
       const drop = ((state.dropped || {})[b.deliver]) || null;
