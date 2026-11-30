@@ -964,7 +964,12 @@
      一个人做：所有"动手"工序串行；蒸、焖、泡发这类被动工序并行。
      目标：菜出锅尽量贴近上桌；米饭先好没关系（饭等菜）。 */
   const wfClamp = (v, a, b) => Math.max(a, Math.min(b, v));
-  const wfShort = s => String(s || '').replace(/^[（(]/, '').split(/[，,；;。]/)[0].replace(/^(将|把|取|用)/, '').slice(0, 16);
+  const wfShort = s => String(s || '')
+    .replace(/^\s*[①②③④⑤⑥⑦⑧⑨⑩\d]+[.、．)）]?\s*/, '')   // 去掉做法里的 ①②③ 和 1. 2. 编号
+    .replace(/^[（(]/, '')
+    .split(/[，,；;。]/)[0]
+    .replace(/^(将|把|取|用|转)/, '')
+    .slice(0, 16);
   /* 洗切那一步：优先挑句子里真正在切/洗的那一小句 */
   const wfCut = s => {
     const cs = String(s || '').split(/[，,；;。]/).map(x => x.trim()).filter(Boolean);
@@ -996,7 +1001,7 @@
   /* 菜里哪些食材要动刀：有刀工单位的、或做法里点到"切 X"的 */
   function wfCutList(d) {
     const t = (d.steps || []).join('；');
-    const NO_CUT = /^(面条|挂面|米|糙米|面粉|鸡蛋|米饭|粉条|年糕|水)/;
+    const NO_CUT = /^(面条|挂面|米|糙米|面粉|鸡蛋|米饭|粉条|年糕|水|可乐|雪碧|汽水|啤酒|牛奶|椰浆|黄酒|料酒|生抽|老抽|陈醋|香醋|油|盐|糖|话梅|八角|花椒|干辣椒|香叶|桂皮)/;
     return (d.ing || []).filter(x => !x.opt && x.cat !== '调料' && x.key !== 'water')
       .filter(x => !NO_CUT.test(x.name) && !/蛋$/.test(x.name))
       .filter(x => (x.unit && /根|棵|个|段|瓣|枚|朵|块|片/.test(x.unit)) || (x.g || 0) >= 50 || t.indexOf(x.name) >= 0)

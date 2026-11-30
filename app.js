@@ -665,7 +665,7 @@
       </div>
       <div class="sec-title">关于</div>
       <div class="card muted" style="font-size:12.5px;line-height:1.7">
-        ${APP_VER} · 构建 ${esc(BUILD || '…')} · 菜谱 53 道 + 36 道新菜推荐，不想吃的可以移进备选库；采购单按保质期自动分单，价格为七鲜标价（¥39 免运费，未满 +¥3），可回填实付校准。<br>
+        ${APP_VER} · 构建 ${esc(BUILD || '…')} · 菜谱 ${Object.keys(DISH).length} 道 + ${(C.SUGGEST || []).length} 道新菜推荐，不想吃的可以移进备选库；采购单按保质期自动分单，价格为七鲜标价（¥39 免运费，未满 +¥3），可回填实付校准。<br>
         数字都是查表算的：卡路里按食材克数 × 每 100g 热量（含主食）；成本按整包价折算。
       </div>`;
     document.querySelectorAll('[data-act=pname]').forEach(el => el.onchange = e => { S.profiles[+el.dataset.arg].name = e.target.value; save(); });
@@ -851,7 +851,12 @@
       return `<tr><td>${esc(x.name)}${x.opt ? ' <span class="muted">(可选)</span>' : ''}${note}</td>
         <td>${raw ? raw + ' · ' : ''}${num(x.g * k)}g</td></tr>`;
     }).join('');
-    const sea = d.season.map(x => `<tr><td>${esc(x.name)}</td><td>${x.qty ? unitTxt(x.qty * k) + (x.unit || '') + ' · ' : ''}${num(x.g * k)}g</td></tr>`).join('');
+    const sea = d.season.map(x => {
+      const u = x.unit || '';
+      const gramLike = u === 'g' || u === 'ml' || u === '';   // 单位本身就是克，别再重复一遍
+      const raw = x.qty && !gramLike ? `${unitTxt(x.qty * k)}${u}` : '';
+      return `<tr><td>${esc(x.name)}</td><td>${raw ? raw + ' · ' : ''}${num(x.g * k)}g</td></tr>`;
+    }).join('');
     const needCookRice = d.ing.some(x => x.key === 'rice_cooked');
     showSheet(`
       <h2>${esc(d.name)}</h2>
