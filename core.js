@@ -742,30 +742,44 @@
       row.g += got;
       row.exp = Math.max(row.exp, addD(d, Math.max(1, keepDays(k))));
     };
+    const pend = [];           // 只缺调料的，攒着跟下一单一起买，不单独开单
+    const isFood = k => ((ING[k] || {}).cat || '') !== '调料';
+    /* 缺 20% 以内算"够"：实际做饭的人会自己匀一下，不值得为这点差额开一张单 */
+    const SHORT_OK = 0.8;
     for (let i = 0; i < (horizon || 21); i++) {
       const d = addD(from, i);
       const nd = needOfDay(state, d);
       const keys = Object.keys(nd);
       if (!keys.length) continue;
-      const short = keys.filter(k => have(k, d) + 0.01 < nd[k]);
-      /* 这一单还接得住这天吗：离到货日不超过一周，且这天的每样东西都放得到那天 */
-      const canJoin = cur && dspan(cur.deliver, d) <= 6 &&
-        keys.every(k => dspan(cur.deliver, d) <= Math.max(1, keepDays(k) - 1));
-      if (canJoin) {
+      const short = keys.filter(k => have(k, d) + 0.01 < nd[k] * SHORT_OK);
+      const foodShort = short.filter(isFood);
+      /* 这张单还带得动这天吗：只由保质期决定（那天要用的东西放得到那天） */
+      const canJoin = cur && keys.every(k => dspan(cur.deliver, d) <= Math.max(0, keepDays(k) - 1));
+      if (!short.length) {
+        if (cur) cur.days.push(d);
+        keys.forEach(k => spend(k, d, nd[k]));
+        continue;
+      }
+      if (cur && canJoin && !(state && state.settings && state.settings.shopLead != null
+        && +state.settings.shopLead < 5 && dspan(cur.deliver, d) > +state.settings.shopLead)) {
         cur.days.push(d);
         short.forEach(k => topUp(k, d, nd[k] - have(k, d)));
         keys.forEach(k => spend(k, d, nd[k]));
         continue;
       }
-      if (short.length) {
-        close();
-        cur = { deliver: d, days: [d] };
-        short.forEach(k => topUp(k, d, nd[k] - have(k, d)));
+      /* 只有调料缺：不单独开单，攒到下一单里 */
+      if (!foodShort.length) {
+        short.forEach(k => { if (pend.indexOf(k) < 0) pend.push(k); });
+        if (cur) cur.days.push(d);
         keys.forEach(k => spend(k, d, nd[k]));
         continue;
       }
-      /* 库存够、又接不上这单：这天不用买，冰箱里还有 */
+      /* 真的缺口：开新单。这一单一定包含"当天就要用又不够"的东西 */
       close();
+      cur = { deliver: d, days: [d] };
+      foodShort.forEach(k => topUp(k, d, nd[k] - have(k, d)));
+      pend.forEach(k => topUp(k, d, 1));
+      pend.length = 0;
       keys.forEach(k => spend(k, d, nd[k]));
     }
     close();

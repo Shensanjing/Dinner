@@ -27,7 +27,7 @@
     profiles: [{ id: 'p1', name: '我', portion: 1 }],
     settings: {
       weekdayMax: 40, weekendMax: 60, riceGrams: 130, spicyNights: 3,
-      meatPerWeek: 3, staple: 'brown', eatersDefault: 1, autoExec: 'auto'
+      meatPerWeek: 3, staple: 'brown', eatersDefault: 1, autoExec: 'auto', shopLead: 9
     },
     skuOverride: {}, checked: {}, batch: 0, seen: false, priceFactor: 1, paid: {}, ordered: {},
     eatersByDate: {}, dropped: {}, buyEdits: {}, buyDate: {}, addOn: {}
@@ -676,6 +676,12 @@
           <button class="chip ${s.shopMode === 'week' ? 'on' : ''}" data-act="shopmode" data-arg="week">一周只买一次</button>
         </div>
         <div class="muted" style="margin-bottom:10px">「按保质期分单」会算好哪天该补一次菜，叶菜不会放到第 5 天；「一周只买一次」就是一车买齐一周。</div>
+        <label class="fld">最多提前几天买</label>
+        <div class="chips" style="margin:0 0 2px">
+          ${[0, 1, 2, 3, 4].map(n => `<button class="chip ${(+s.shopLead || 0) === n ? 'on' : ''}" data-act="setlead" data-arg="${n}">${n === 0 ? '当天才买' : n + ' 天'}</button>`).join('')}
+          <button class="chip ${(+s.shopLead || 0) >= 5 ? 'on' : ''}" data-act="setlead" data-arg="9">不限（按保质期）</button>
+        </div>
+        <div class="muted" style="margin-bottom:10px">默认「不限」：一张单会带到"再往后就放坏了"为止，所以能一单吃好几天。填 0 就是当天缺当天买；填 1–4 会限制单里最多提前几天。无论哪个档，每张单都保证至少有一两样是<strong>当天就要用又缺的</strong>。</div>
         <label class="fld">库存怎么记</label>
         <div class="chips" style="margin:0 0 2px">
           <button class="chip ${(s.autoExec || 'auto') === 'auto' ? 'on' : ''}" data-act="autoexec" data-arg="auto">自动执行（推荐）</button>
@@ -1567,6 +1573,7 @@
     },
     setmeat: n => { S.settings.meatPerWeek = +n; save(); viewSet(); },
     shopmode: m => { S.settings.shopMode = m === 'week' ? 'week' : 'auto'; shopBatch = 0; save(); viewSet(); },
+    setlead: n => { S.settings.shopLead = Math.max(0, Math.min(4, +n || 0)); shopBatch = 0; save(); viewSet(); },
     autoexec: m => {
       S.settings.autoExec = m === 'manual' ? 'manual' : 'auto';
       save(); render(); viewSet();
