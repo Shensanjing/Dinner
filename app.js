@@ -39,7 +39,7 @@
   /* 构建号：读 version.txt，让"手机上到底是哪一版"一眼能看出来 */
   let BUILD = '';
   /* 版本号只改这一处；构建号由 version.txt 带进来 */
-  const APP_VER = 'v1.2';
+  const APP_VER = 'v1.5';
   try {
     if (typeof fetch === 'function') {
       fetch('version.txt?t=' + Date.now()).then(r => (r && r.ok ? r.text() : '')).then(t => {
@@ -468,48 +468,80 @@
         <div class="muted" style="margin-top:6px;border-top:1px dashed var(--line);padding-top:6px">
           默认<b>不会</b>替你提前买。不加也行，就是多花 ¥3 运费。</div>
       </div>` : '';
-    $('#view').innerHTML = `
-      ${sh.batches.every(x => !x.items.length) ? `<div class="hint" style="margin-bottom:10px">这一周的食材家里都有，<b>不用下单</b>。想少花点钱的话，可以把「一周做几顿荤菜」调高一点，多吃点冰箱里的。</div>` : ''}
-      <div class="hint" style="margin-bottom:10px">接下来要买 ${sh.batches.length} 次：${sh.batches.map((x, i) =>
-        `<span class="link" data-act="batch" data-arg="${i}">${esc(x.name)}${x.items.length ? ' ' + C.yuan(x.total) : '（不用买）'}</span>`).join(' · ')}</div>
-      <div class="batch-tabs">${sh.batches.map((x, i) =>
-        `<button class="chip ${i === bi ? 'on' : ''}" data-act="batch" data-arg="${i}">${x.name}</button>`).join('')}</div>
-      ${sumCard}
-      ${dateCard}
-      ${earlyCard}
-      ${f.length ? `<div class="sec-title">凑单建议（耐放的，凑满 ¥39）</div><div class="card" style="padding:8px 14px">
-        ${f.map(x => `<div class="row" style="padding:5px 0"><span>${esc(x.name)}</span>${x === fix ? ' <span class="badge">加它就够</span>' : ''}<span class="sp"></span>
-          <span class="muted">${esc(x.spec)}</span><b style="margin-left:8px">¥${x.price}</b></div>`).join('')}
-        <div class="muted" style="margin-top:6px;border-top:1px dashed var(--line);padding-top:6px">
-          全加 ¥${fSum.toFixed(2)} → 合计 ${C.yuan(fAll)}${fAll >= 39 ? '，免运费' : `，仍差 ${C.yuan(39 - fAll)}`}</div></div>` : ''}
-      <div class="sec-title">要买 ${b.items.length} 样${past ? '（当时）' : ''}</div>
-      ${past ? '' : `<div class="muted" style="margin:-4px 2px 8px">不想买的点这一行右边的「不买了」，它就从这单里划掉，金额和库存都跟着变（随时能恢复）。</div>`}
-      <div class="card">${items || '<div class="muted">这一单不用买生鲜</div>'}</div>
-      ${dropList ? `<div class="card" style="padding:8px 14px;margin-top:8px">
-        <div class="muted" style="margin-bottom:2px">你划掉的（不影响金额）</div>${dropList}</div>` : ''}
-      ${(b.flex && b.flex.length) ? `<div class="sec-title">打扫冰箱的菜（蔬菜不另买）</div><div class="card" style="padding:8px 14px">
-        <div class="muted">这${b.flex.length} 样是给「${[...new Set(b.flex.map(f => f.dish))].map(esc).join('、')}」留的，做的时候冰箱里有什么放什么，所以没算进这单：</div>
-        ${b.flex.map(f => `<div class="row" style="padding:3px 0;font-size:13px"><span>${esc(f.name)}</span><span class="sp"></span>
-          <span class="muted">${f.dish} · ${f.g}g</span></div>`).join('')}
-      </div>` : ''}
-      ${b.opt.length ? `<div class="sec-title">可选加的</div><div class="card" style="padding:8px 14px">
-        ${b.opt.map(x => `<div class="row" style="padding:4px 0"><span class="muted">${esc(x.name)}</span><span class="sp"></span><span class="muted">${x.g}g</span></div>`).join('')}</div>` : ''}
-      <div class="sec-title">家里还有 / 常备（不用买）</div>
-      <div class="card" style="padding:8px 14px">
-        ${b.have.map(h => `<div class="row" style="padding:4px 0;font-size:13px"><span>${esc(h.name)}</span><span class="sp"></span>
-          <span class="muted">${h.note}${h.g ? ' · ' + h.g + 'g' : ''}</span></div>`).join('') || '<span class="muted">—</span>'}
-      </div>
-      ${b.restock && b.restock.length ? `<div class="sec-title">该补的调料</div>
-      <div class="card" style="padding:10px 14px">
-        <div class="row"><span>${b.restock.map(r => esc(r.name)).join('、')}</span></div>
-        <div class="muted" style="margin-top:6px">这几样在七鲜没有固定规格，所以只提醒、没算进金额。像生抽、豆瓣酱这类有规格的调料，你在「库存」里标了待补就会直接进上面的清单并计价。</div>
-      </div>` : ''}
-      ${past ? `<div class="hint" style="margin:14px 0">这一单已经过去了。要看接下来买什么，点上面那一排日期，或者翻到下一周。</div>` : `
-      <div class="row" style="margin:14px 0"><button class="btn primary block" data-act="openbuy" data-arg="${bi}">${b.ordered ? '这单已记进库存（点一下撤销）' : '按实际买到的填价格 → 记进库存'}</button></div>
-      <div class="row" style="margin-top:-6px;margin-bottom:14px"><button class="btn block" data-act="copy" data-arg="${bi}">复制清单</button></div>
-      <div class="hint">点上面那个按钮会先让你按实际买到的数量和价格逐样填一遍，填完才入库——这样库存里是真实克数、以后估价也按你真实的券后价算（现在是 ${
-        b.factor === 1 ? '标价' : '标价的 ' + Math.round(b.factor * 100) + '%'}）。
-        ${S.settings.autoExec === 'auto' ? '现在是「自动执行」：过了下单日会自动按标价入库，想自己填就在设置里关掉自动。' : ''}</div>`}`;
+    /* 一行摘要 + 折叠块：要买的东西永远在第一屏，其余都收进 <details> */
+    const fold = (title, body) => body ? `<details class="fold"><summary>${title}</summary><div class="fold-body">${body}</div></details>` : '';
+    const nPacks = b.items.reduce((a, x) => a + x.packs, 0);
+    const headLine = b.ghost ? '' : `<div class="shop-head">
+        <div class="row"><b style="font-size:21px">${C.yuan(b.total)}</b>
+          <span class="muted" style="margin-left:8px">${nPacks} 件</span>
+          <span class="sp"></span>
+          ${b.ship ? '<span class="badge warn">运费 ¥3</span>' : (b.items.length ? '<span class="badge">免运费</span>' : '')}</div>
+        <div class="muted" style="margin-top:2px">${!b.items.length ? '这一单不用下单'
+          : (b.total >= 39 ? '已满 ¥39' : `还差 ${C.yuan(39 - b.total)} 免运费`)} · 下单日 ${C.md(b.deliver)}${b.manual ? '（你改的）' : ''}</div>
+      </div>`;
+    const ghostCard = b.ghost ? `<div class="card" style="padding:12px 14px">
+        <div class="row"><b>${esc(b.name)} 那单已经记进库存</b><span class="sp"></span>
+          <span class="muted">¥${(b.paidTotal || 0).toFixed(2)}</span></div>
+        <div class="muted" style="margin-top:4px">按实际买到的 ${(b.added || []).length} 样入库了。现在这天的菜已经不用再买，所以不在这里列出来。</div>
+        <div class="row" style="margin-top:10px"><button class="btn block" data-act="buy" data-arg="${bi}">撤销这单（把库存退回去）</button></div>
+      </div>` : '';
+
+    /* 用字符串拼，别在模板字符串里再套模板字符串（反引号会把外层提前结束） */
+    const fBody = f.length ? '<div style="padding-top:2px">' + f.map(x =>
+      '<div class="row" style="padding:5px 0"><span>' + esc(x.name) + '</span>' +
+      (x === fix ? ' <span class="badge">加它就够</span>' : '') +
+      '<span class="sp"></span><span class="muted">' + esc(x.spec) + '</span>' +
+      '<b style="margin-left:8px">¥' + x.price + '</b></div>').join('') +
+      '<div class="muted" style="margin-top:6px;border-top:1px dashed var(--line);padding-top:6px">全加 ¥' +
+      fSum.toFixed(2) + ' → 合计 ' + C.yuan(fAll) + (fAll >= 39 ? '，免运费' : '，仍差 ' + C.yuan(39 - fAll)) + '</div></div>' : '';
+    const earlyBody = (b.earlyCand || []).length ? b.earlyCand.map(x =>
+      '<div class="row" style="padding:5px 0"><span>' + esc(x.name) + '</span>' +
+      '<span class="muted" style="margin-left:6px">' + esc(x.from) + '</span><span class="sp"></span>' +
+      '<b>¥' + x.price + '</b><button class="link" data-act="early" data-arg="' + bi + ':' + x.key +
+      '" style="margin-left:12px">提前买</button></div>').join('') +
+      '<div class="muted" style="margin-top:6px;border-top:1px dashed var(--line);padding-top:6px">默认<b>不会</b>替你提前买。不加也行，就是多花 ¥3 运费。</div>' : '';
+    const flexBody = (b.flex || []).length ? '<div class="muted">这 ' + b.flex.length + ' 样是给「' +
+      [...new Set(b.flex.map(x => x.dish))].map(esc).join('、') + '」留的，做的时候冰箱里有什么放什么，所以没算进这单：</div>' +
+      b.flex.map(x => '<div class="row" style="padding:3px 0;font-size:13px"><span>' + esc(x.name) +
+        '</span><span class="sp"></span><span class="muted">' + x.dish + ' · ' + x.g + 'g</span></div>').join('') : '';
+    const optBody = b.opt.map(x => '<div class="row" style="padding:4px 0"><span class="muted">' + esc(x.name) +
+      '</span><span class="sp"></span><span class="muted">' + x.g + 'g</span></div>').join('');
+    const haveBody = b.have.map(h => '<div class="row" style="padding:4px 0;font-size:13px"><span>' + esc(h.name) +
+      '</span><span class="sp"></span><span class="muted">' + h.note + (h.g ? ' · ' + h.g + 'g' : '') + '</span></div>').join('') || '<span class="muted">—</span>';
+    const restockBody = '<div class="row"><span>' + b.restock.map(r => esc(r.name)).join('、') + '</span></div>' +
+      '<div class="muted" style="margin-top:6px">这几样在七鲜没有固定规格，所以只提醒、没算进金额。像生抽、豆瓣酱这类有规格的调料，你在「库存」里标了待补就会直接进上面的清单并计价。</div>';
+    const buyBlock = '<div class="row" style="margin:14px 0"><button class="btn primary block" data-act="openbuy" data-arg="' + bi + '">' +
+      (b.ordered ? '这单已记进库存（点一下撤销）' : '按实际买到的填价格 → 记进库存') + '</button></div>' +
+      '<div class="row" style="margin-top:-6px;margin-bottom:14px"><button class="btn block" data-act="copy" data-arg="' + bi + '">复制清单</button></div>' +
+      '<div class="hint">点上面那个按钮会先让你按实际买到的数量和价格逐样填一遍，填完才入库——这样库存里是真实克数、以后估价也按你真实的券后价算（现在是 ' +
+      (b.factor === 1 ? '标价' : '标价的 ' + Math.round(b.factor * 100) + '%') + '）。' +
+      (S.settings.autoExec === 'auto' ? '现在是「自动执行」：过了下单日会自动按标价入库，想自己填就在设置里关掉自动。' : '') + '</div>';
+
+    const parts = [];
+    if (sh.batches.every(x => !x.items.length)) parts.push('<div class="hint" style="margin-bottom:10px">这一周的食材家里都有，<b>不用下单</b>。</div>');
+    parts.push('<div class="hint" style="margin-bottom:8px">接下来要买 ' + sh.batches.length + ' 次：' +
+      sh.batches.map((x, i) => '<span class="link" data-act="batch" data-arg="' + i + '">' + esc(x.name) +
+        (x.items.length ? ' ' + C.yuan(x.total) : '（不用买）') + '</span>').join(' · ') + '</div>');
+    parts.push('<div class="batch-tabs">' + sh.batches.map((x, i) =>
+      '<button class="chip ' + (i === bi ? 'on' : '') + '" data-act="batch" data-arg="' + i + '">' + x.name + '</button>').join('') + '</div>');
+    parts.push(headLine);
+    parts.push(ghostCard);
+    if (!b.ghost) {
+      parts.push('<div class="sec-title">要买 ' + b.items.length + ' 样' + (past ? '（当时）' : '') + '</div>');
+      if (!past && !b.ordered) parts.push('<div class="muted" style="margin:-4px 2px 8px">不想买的点这一行右边的「不买了」，它就从这单里划掉，金额和库存都跟着变（随时能恢复）。</div>');
+      parts.push('<div class="card">' + (items || '<div class="muted">这一单不用买生鲜</div>') + '</div>');
+      if (dropList) parts.push('<div class="card" style="padding:8px 14px;margin-top:8px"><div class="muted" style="margin-bottom:2px">你划掉的（不影响金额）</div>' + dropList + '</div>');
+      parts.push(fold('金额 · 覆盖哪几顿 · 回填实付', sumCard + (b.earlyCount ? '<div class="muted" style="margin-top:6px">其中 ' + b.earlyCount + ' 样是你手动从后面几单<b>提前买</b>的：' + b.items.filter(x => x.early).map(x => esc(x.name)).join('、') + '（<span class="link" data-act="unearly" data-arg="' + bi + '">撤销</span>）</div>' : '')));
+      parts.push(fold('下单日 ' + C.md(b.deliver) + (b.manual ? '（你改的）' : ''), dateCard));
+      parts.push(fold('凑单建议（耐放的，凑满 ¥39 免运费）', fBody));
+      parts.push(fold('从后面几单提前买（还差 ' + C.yuan(b.gap) + '）', earlyBody));
+      if (flexBody) parts.push(fold('打扫冰箱的菜（蔬菜不另买）', flexBody));
+      if (optBody) parts.push(fold('可选加的（' + b.opt.length + '）', optBody));
+      parts.push(fold('家里还有 / 常备（' + b.have.length + ' 样不用买）', haveBody));
+      if (b.restock && b.restock.length) parts.push(fold('该补的调料', restockBody));
+      parts.push(past ? '<div class="hint" style="margin:14px 0">这一单已经过去了。要看接下来买什么，点上面那一排日期，或者翻到下一周。</div>' : buyBlock);
+    }
+    $('#view').innerHTML = parts.join('');
   }
 
   /* ---------------- 菜库 ---------------- */

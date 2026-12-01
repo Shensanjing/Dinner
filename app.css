@@ -64,6 +64,14 @@ main { flex: 1; padding: 12px 14px calc(84px + env(safe-area-inset-bottom)); }
 .chips::-webkit-scrollbar { display: none; }
 .dish-meta .link { margin-left: 10px; }
 .item[data-act] { cursor: pointer; }
+/* 采购页：一行摘要 + 折叠块，让"要买什么"永远在第一屏 */
+.shop-head { background: #fff; border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; margin-top: 10px; }
+.fold { background: #fff; border: 1px solid var(--line); border-radius: var(--r); margin-top: 10px; overflow: hidden; }
+.fold > summary { list-style: none; cursor: pointer; padding: 11px 14px; font-size: 13.5px; color: var(--ink2); }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary::before { content: '\25B8'; display: inline-block; width: 15px; color: var(--muted); }
+.fold[open] > summary::before { content: '\25BE'; }
+.fold-body { padding: 0 14px 12px; }
 .chip {
   border: 1px solid var(--line); background: #fff; color: var(--ink2);
   padding: 6px 12px; border-radius: 999px; font-size: 13px; white-space: nowrap; cursor: pointer;

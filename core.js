@@ -418,6 +418,7 @@
         for (let k = 0; k < Math.min(cands.length * 2, 48); k++) {
           const c = cands[Math.floor(Math.random() * cands.length)];
           let v = Math.random() * 2;
+          if (wantKind === 'meat' && c.kind === 'meat') v += 6;   // 荤菜位尽量别被顶掉
           if (weekend) {
             /* 周末倾向于简单：快、素、一锅出 */
             if (c.min <= 20) v += 5; else if (c.min <= 30) v += 3;
@@ -434,6 +435,9 @@
           if (c.spice >= 2) v += 4;
           if (c.kind === 'onepot') v += 1;
           if (hasLeafy(c) && age <= 1) v += 4;
+          /* 叶菜往这一单的前几天赶：越到后面越不优先；耐放的往后放 */
+          if (hasLeafy(c)) v -= 3.5 * age;
+          else if (shelfOf(c) >= 7) v -= Math.max(0, 4 - age);
           if (age >= 3 && shelfOf(c) <= 5) v -= 20;
           v += fridgeScore(state, c, date);   // 冰箱里快坏的先吃掉
           if (v > bestLocal) { bestLocal = v; pick = c; sc = v; }
@@ -469,10 +473,64 @@
     if (!best) {
       best = days.map(date => ({ date, dishes: [], protein: '素', status: 'empty', locked: false, rice: 0, age: 0 }));
     }
+    leafyFirst(best, ws, cfg);
     return { weekStart: ws, created: todayStr(), days: best };
   }
 
-  /* ---------- 库存 ---------- */
+  /* 同一单里"叶菜往前提"：把后面的叶菜和前面耐放的换位置，换完仍要满足全部硬约束 */
+  function leafyFirst(days, ws, cfg) {
+    const bs = batchesOf(ws);
+    const ageOf = d0 => dspan(bs[batchIndexOf(ws, d0)].deliver, d0);
+    const sameBatch = (a, b2) => bs[batchIndexOf(ws, a)].deliver === bs[batchIndexOf(ws, b2)].deliver;
+    const limitOf = d0 => { const w = dow(d0); return (w === 0 || w === 6) ? cfg.weekendMax : cfg.weekdayMax; };
+    const movable = m => m && m.status === 'cook' && !m.locked && (m.dishes || []).length === 1
+      && !(m.dishLocks && m.dishLocks.length);
+    const put = (m, d) => {
+      const sk = stapleKind(d);
+      m.dishes = [d.id]; m.kind = d.kind; m.min = d.min; m.protein = mainProtein(d);
+      m.rice = (sk === 'noodle' || sk === 'rice_dish') ? 0 : cfg.riceDefault;
+      m.age = ageOf(m.date);
+    };
+    const okSeq = () => {
+      const cook = days.filter(m => m.status === 'cook' && (m.dishes || []).length);
+      for (let i = 0; i < cook.length; i++) {
+        const m = cook[i], d = DISH[m.dishes[0]];
+        if (!d) return false;
+        if (d.min > limitOf(m.date)) return false;
+        if (shelfOf(d) < ageOf(m.date) + 1) return false;
+        if (i > 0) {
+          const p = cook[i - 1], pd = DISH[p.dishes[0]];
+          if (pd) {
+            if (d.kind === 'meat' && p.kind === 'meat') return false;
+            if (p.min >= 45 && d.min >= 45) return false;
+            if (mainProtein(pd) === mainProtein(d) && mainProtein(d) !== '素') return false;
+          }
+        }
+      }
+      return true;
+    };
+    let moved = 0;
+    for (let i = 0; i < days.length; i++) {
+      if (!movable(days[i])) continue;
+      const di = DISH[days[i].dishes[0]];
+      if (!di || hasLeafy(di)) continue;                 // 这天本来就有叶菜，不用动
+      for (let j = i + 1; j < days.length; j++) {
+        if (!movable(days[j])) continue;
+        if (!sameBatch(days[i].date, days[j].date)) break;   // 不跨单换
+        const dj = DISH[days[j].dishes[0]];
+        if (!dj || !hasLeafy(dj)) continue;
+        const a = days[i], b2 = days[j];
+        const ka = { dishes: a.dishes, kind: a.kind, min: a.min, protein: a.protein, rice: a.rice, age: a.age };
+        const kb = { dishes: b2.dishes, kind: b2.kind, min: b2.min, protein: b2.protein, rice: b2.rice, age: b2.age };
+        put(a, dj); put(b2, di);
+        if (okSeq()) { moved++; break; }
+        Object.assign(a, ka); Object.assign(b2, kb);     // 换不成就还原
+      }
+    }
+    return moved;
+  }
+
+
   function invQty(state, key, onDate) {
     let g = 0;
     (state.inventory || []).forEach(it => {
@@ -619,39 +677,99 @@
     return [...set];
   }
 
-  /* 把未来的饭按"这一单能送到哪天还不坏"切成若干单 */
+  /* 这一顿要用多少、哪种食材（和 shopping 里聚合同一套口径，用来判断"库存还够不够做这道菜"） */
+  function needOfDay(state, date) {
+    const out = {};
+    const pl = (state.plans || {})[mondayOf(date)];
+    const m = pl && (pl.days || []).find(x => x.date === date);
+    if (!m || m.status !== 'cook' || !m.dishes || !m.dishes.length) return out;
+    const also = {};
+    const scale = dishScale(state, m);
+    m.dishes.forEach(id => {
+      const d = DISH[id]; if (!d) return;
+      (d.ing || []).forEach(x => {
+        if (x.key === 'rice_cooked' || x.key === 'brown_rice_cooked' || x.key === 'water' || x.opt) return;
+        const it = ING[x.key];
+        if (!it || it.pantry) return;
+        if (isFlex(d) && it.cat === '蔬菜') return;
+        const k = pickKey(state, d, x.key, date, also);
+        also[k] = 1;
+        out[k] = (out[k] || 0) + x.g * scale;
+      });
+    });
+    if (m.rice) {
+      const st = stapleOf(state, m);
+      out[st.key] = (out[st.key] || 0) + m.rice * st.rawPerBowl * mealScale(state, m);
+    }
+    return out;
+  }
+
+  /* 把未来的饭按"库存吃的差不多了、这道菜已经拼不出来"来切单：
+     不是按"这天有没有菜"，而是按"这天还做不做得出来"。
+     一单开出来以后，后面几天都归它，直到下一次又拼不出一整道菜。 */
   function wavesOf(state, from, horizon) {
-    const days = [];
+    const ledger = {};   // key -> {g, exp}
+    Object.keys(ING).forEach(k => {
+      const g = invQty(state, k, from);
+      if (g > 0) ledger[k] = { g, exp: addD(from, Math.max(1, keepDays(k))) };
+    });
+    const have = (k, d) => {
+      let sum = 0;
+      [k].concat(SUBST[k] || []).forEach(kk => {
+        const row = ledger[kk];
+        if (row && row.exp >= d) sum += row.g;
+      });
+      return sum;
+    };
+    const spend = (k, d, g) => {
+      let left = g;
+      [k].concat(SUBST[k] || []).forEach(kk => {
+        const row = ledger[kk];
+        if (!row || row.exp < d || left <= 0) return;
+        const take = Math.min(row.g, left);
+        row.g -= take; left -= take;
+      });
+      return left;
+    };
+    const waves = [];
+    let cur = null;
+    const close = () => { if (cur) { waves.push(cur); cur = null; } };
+    const topUp = (k, d, gap) => {
+      if (gap <= 0) return;
+      const sku = skuOf(k, state);
+      const got = sku && sku.specG ? Math.max(1, Math.ceil(gap / sku.specG)) * sku.specG : gap;
+      const row = ledger[k] = ledger[k] || { g: 0, exp: d };
+      row.g += got;
+      row.exp = Math.max(row.exp, addD(d, Math.max(1, keepDays(k))));
+    };
     for (let i = 0; i < (horizon || 21); i++) {
       const d = addD(from, i);
-      if (dayKeys(state, d).length) days.push(d);
-    }
-    const waves = [];
-    let i = 0;
-    while (i < days.length) {
-      const start = days[i];
-      let end = i;
-      while (end + 1 < days.length) {
-        const nd = days[end + 1];
-        if (dspan(start, nd) >= 7) break;                        // 一单最多覆盖一周
-        const ok = dayKeys(state, nd).every(k => dspan(start, nd) <= Math.max(1, keepDays(k) - 1));
-        if (!ok) break;
-        end++;
+      const nd = needOfDay(state, d);
+      const keys = Object.keys(nd);
+      if (!keys.length) continue;
+      const short = keys.filter(k => have(k, d) + 0.01 < nd[k]);
+      /* 这一单还接得住这天吗：离到货日不超过一周，且这天的每样东西都放得到那天 */
+      const canJoin = cur && dspan(cur.deliver, d) <= 6 &&
+        keys.every(k => dspan(cur.deliver, d) <= Math.max(1, keepDays(k) - 1));
+      if (canJoin) {
+        cur.days.push(d);
+        short.forEach(k => topUp(k, d, nd[k] - have(k, d)));
+        keys.forEach(k => spend(k, d, nd[k]));
+        continue;
       }
-      waves.push({ deliver: start, days: days.slice(i, end + 1) });
-      i = end + 1;
+      if (short.length) {
+        close();
+        cur = { deliver: d, days: [d] };
+        short.forEach(k => topUp(k, d, nd[k] - have(k, d)));
+        keys.forEach(k => spend(k, d, nd[k]));
+        continue;
+      }
+      /* 库存够、又接不上这单：这天不用买，冰箱里还有 */
+      close();
+      keys.forEach(k => spend(k, d, nd[k]));
     }
-    /* 小单合并：只有一两样、而且都放得住，就并到前一单，省一趟 */
-    for (let k = waves.length - 1; k > 0; k--) {
-      const w = waves[k], prev = waves[k - 1];
-      const keys = new Set();
-      w.days.forEach(d => dayKeys(state, d).forEach(x => keys.add(x)));
-      const last = w.days[w.days.length - 1];
-      const ok = keys.size > 0 && keys.size <= 2 && dspan(prev.deliver, last) <= 6 &&
-        [...keys].every(x => keepDays(x) >= 5 && dspan(prev.deliver, last) <= keepDays(x) - 1);
-      if (ok) { prev.days = prev.days.concat(w.days); waves.splice(k, 1); }
-    }
-    /* 想省事：一周只买一次 —— 按自然周合并（放不住的食材交给"这顿做了/换一道"去处理） */
+    close();
+    /* 想省事：一周只买一次 —— 按自然周合并 */
     if (state && state.settings && state.settings.shopMode === 'week') {
       const byWeek = new Map();
       waves.forEach(w => {
@@ -836,8 +954,9 @@
       });
       b.items = [...bySku.values()];
       b.total = b.items.reduce((a, x) => a + x.unit * x.packs, 0);
-      /* 下单日往后挪：前面几天靠库存就够的话，没必要提前一天把菜买回来放着 */
-      if (b.items.length && b.needByDay && !b.manual) {
+      /* 下单日不再往后挪：分单本身就是按"哪天拼不出菜才下单"算的，
+         再挪就会把后面的菜提前买回来。手动改下单日走 state.buyDate。 */
+      if (false) {
         const bought = {};
         b.items.forEach(x => { bought[x.key] = (bought[x.key] || 0) + x.need; });
         let best = b.deliver;
@@ -957,7 +1076,23 @@
         }
       }
     });
-    return { ws, batches: out.filter(b => b.items.length || b.have.length || b.dropped) };
+    /* 已经「买了」、但现在算下来那天不用再买的日子：留一张只读卡片，
+       不然这单会从列表里消失，你也就没地方点「撤销」了 */
+    const covered = new Set(out.map(b => b.deliver));
+    Object.keys((state && state.ordered) || {}).forEach(d => {
+      if (covered.has(d) || d < from || dspan(from, d) > 13) return;
+      const rec = (state.ordered || {})[d] || {};
+      out.push({
+        b: out.length, ghost: true, order: d, deliver: d, days: [], items: [], opt: [], have: [],
+        carry: [], restock: [], total: 0, needs: {}, uses: {}, covers: [], needByDay: {},
+        name: (d === today ? '今天 ' : WEEK_CN[dow(d)] + ' ') + md(d),
+        note: '', ordered: true, past: d < today, earlyCand: [],
+        paidTotal: rec.total || 0, added: rec.added || []
+      });
+    });
+    out.sort((a, b) => (a.deliver < b.deliver ? -1 : a.deliver > b.deliver ? 1 : 0));
+    out.forEach((b, i) => { b.b = i; });
+    return { ws, batches: out.filter(b => b.items.length || b.have.length || b.dropped || b.ghost) };
   }
 
   /* 凑单建议：只推耐放的 */
@@ -1217,7 +1352,7 @@
     mainProtein, shelfOf, hasLeafy, dishCost, batchesOf, batchIndexOf, generate, shopping, skuOf, keepDays,
     invQty, fillers, copyText, usedRecently, constraints, STAPLE, stapleOf, mealKcal, stapleKind, stapleWeek,
     priceFactor, hydrateCustom, todayStr, invDays, addInv, consumeInv, mealNeeds, fridgeScore, mealInStock,
-    wavesOf, waveFor, dayKeys, eaterIdsFor, portionOf, mealScale, dishScale, mealEaters,
+    wavesOf, waveFor, dayKeys, needOfDay, eaterIdsFor, portionOf, mealScale, dishScale, mealEaters,
     altKeys: (id, k) => altsOf(DISH[id] || (DATA.suggest || []).find(d => d.id === id), k),
     altsOf, isFlex
   };
